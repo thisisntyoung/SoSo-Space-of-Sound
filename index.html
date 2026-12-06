@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0A0E2E">
+<title>소소 : 소리의 장소</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#0A0E2E;
+               -webkit-user-select:none; user-select:none;
+               -webkit-tap-highlight-color:transparent;
+               overscroll-behavior:none; touch-action:none; }
+  canvas { display:block; }
+
+  /* 컬러 전환 UI — 이것만 남긴다 */
+  #sw { position:fixed; left:50%; transform:translateX(-50%);
+        bottom:calc(22px + env(safe-area-inset-bottom)); z-index:20;
+        display:flex; gap:12px; padding:10px 14px; border-radius:999px;
+        background:rgba(0,0,0,0.34); backdrop-filter:blur(8px);
+        -webkit-backdrop-filter:blur(8px); }
+  #sw i { width:26px; height:26px; border-radius:50%; display:block;
+          cursor:pointer; border:2px solid rgba(255,255,255,0.25);
+          transition:transform .18s, border-color .18s; }
+  #sw i.on { border-color:#fff; transform:scale(1.18); }
+
+  /* 입력 레벨 — 마이크가 듣고 있다는 신호 */
+  #lv { position:fixed; left:50%; transform:translateX(-50%);
+        bottom:calc(72px + env(safe-area-inset-bottom)); z-index:20;
+        width:132px; height:3px; border-radius:2px;
+        background:rgba(255,255,255,0.16); overflow:hidden; opacity:0;
+        transition:opacity .4s; }
+  #lv b { display:block; height:100%; width:0%; background:#fff;
+          border-radius:2px; transition:width .06s linear; }
+
+  /* 시작 화면 — iOS는 탭이 있어야 마이크가 열린다 */
+  #go { position:fixed; inset:0; z-index:40; display:flex;
+        flex-direction:column; align-items:center; justify-content:center;
+        gap:18px; background:#0A0E2E; color:#fff; text-align:center;
+        font-family:-apple-system,'Helvetica Neue','Apple SD Gothic Neo',sans-serif; }
+  #go h1 { margin:0; font-size:19px; font-weight:600; letter-spacing:.06em; }
+  #go p { margin:0; font-size:13px; line-height:1.9; opacity:.6; max-width:280px; }
+  #go button { margin-top:10px; padding:13px 30px; font-size:14px;
+        letter-spacing:.08em; color:#0A0E2E; background:#fff;
+        border:none; border-radius:999px; cursor:pointer; }
+  #go small { font-size:11px; opacity:.38; letter-spacing:.03em; }
+</style>
+</head>
+<body>
+<div id="lv"><b id="lvb"></b></div>
+
+<div id="sw">
+  <i id="bBlue"   class="on" style="background:#2440F5" onclick="setPalette('blue')"></i>
+  <i id="bOrange" style="background:#FF6A0A" onclick="setPalette('orange')"></i>
+  <i id="bGreen"  style="background:#5AFF82" onclick="setPalette('green')"></i>
+  <i id="bMulti"  style="background:linear-gradient(135deg,#FF1F6B,#FFD400 45%,#2B6BFF)" onclick="setPalette('multi')"></i>
+</div>
+
+<div id="go">
+  <h1>소소 &nbsp;:&nbsp; 소리의 장소</h1>
+  <p>소리를 내면 그 자리에 파장이 번집니다.<br>크게 낼수록 더 크게 퍼집니다.</p>
+  <button onclick="startExperience()">소리로 시작하기</button>
+  <small>마이크 권한을 허용해 주세요</small>
+</div>
+
+<div style="display:none">
+  <input type="range" id="s1" value="6">
+  <input type="range" id="s2" value="600">
+  <input type="range" id="s5" value="10">
+  <input type="range" id="s6" value="60">
+  <input type="range" id="s3" value="52">
+  <input type="range" id="s4" value="5">
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+<script>
+/* ================================================================
+   소소 : 소리의 장소 — 전시 패널용 제너러티브 그래픽
+
+   구조 :
+   - 배경 그라데이션은 별도 레이어 (좌 → 우)
+   - 터치 하나 = Burst 하나 = 독립 레이어 하나
+   - 아무것도 지워지지 않는다. 대신 매 프레임 다시 합성한다.
+   - 합성 시 최근 Burst일수록 진하게, 과거일수록 급격히 흐리게.
+   ================================================================ */
+
+let gradLayer;      // 배경 그라데이션
+let baseLayer;      // 오래된 Burst들을 눌러 담아둔 레이어
+let bursts = [];
+
+let noiseScale = 0.006;
+let burstSize  = 600;
+let weightMul  = 1.0;   // 선 굵기 배율
+let depthAmt   = 0.6;   // 공간감(원근) 강도
+let decay      = 0.52;   // 과거로 한 단계 갈 때 밝기 배율 (낮을수록 과장됨)
+let ringGap    = 5;      // 파동 링을 몇 프레임마다 남길지
+let zOff = 0;
+let started = false;
+
+const MAX_LIVE = 8;      // 이 개수를 넘으면 가장 오래된 것부터 baseLayer로 눌러담음
+const MIN_ALPHA = 10;
+
+// ---------- 팔레트 ----------
+const PALETTES = {
+  blue: {
+    gradient: false,
+    bg: [20, 32, 152],      // 단색 딥 울트라마린 #142098
+    colors: [
+      [255, 255, 255],
+      [210, 232, 255],
+      [235, 246, 255],
+      [170, 208, 255],
+      [255, 255, 255]
+    ],
+    blend: 'BLEND',
+    trailAlpha: [45, 130],
+    ringAlpha: 90,
+    seedAlpha: 26
+  },
+  orange: {
+    gradient: false,
+    bg: [20, 27, 77],       // 단색 딥 네이비 #141B4D
+    colors: [
+      [240,  45,  20],
+      [255, 105,  10],
+      [255, 150,  30],
+      [255,  70,   0],
+      [255, 190,  60]
+    ],
+    blend: 'BLEND',
+    trailAlpha: [80, 190],
+    ringAlpha: 150,
+    seedAlpha: 38
+  },
+  multi: {
+    gradient: false,
+    bg: [21, 51, 232],      // 단색 블루
+    colors: [
+      [255,  31, 107],      // 마젠타 핑크
+      [255, 212,   0],      // 옐로우
+      [ 43, 107, 255],      // 일렉트릭 블루
+      [155,  48, 255],      // 퍼플
+      [255,  74,  31],      // 오렌지 레드
+      [ 60, 230, 255]       // 시안
+    ],
+    blend: 'BLEND',         // 밝은 블루 위라 불투명하게
+    trailAlpha: [70, 170],
+    ringAlpha: 140,
+    seedAlpha: 32
+  },
+  green: {
+    gradient: false,
+    bg: [0, 0, 0],          // 단색 블랙
+    colors: [
+      [ 90, 255, 130],
+      [180, 255, 200],
+      [ 40, 200, 120],
+      [200, 255,  80],
+      [ 60, 255, 220]
+    ],
+    blend: 'SCREEN',
+    trailAlpha: [45, 120],
+    ringAlpha: 110,
+    seedAlpha: 22
+  }
+};
+let mode = 'blue';
+let P = PALETTES[mode];
+
+function setup() {
+  let phone = windowWidth < 820;
+  pixelDensity(phone ? 1.5 : 2);        // 폰에서는 해상도를 낮춰 프레임을 지킨다
+  createCanvas(windowWidth, windowHeight);
+  if (phone) { burstSize = 260; weightMul = 1.25; noiseScale = 0.009; }
+  buildLayers();
+  strokeCap(ROUND);
+}
+
+function buildLayers() {
+  // 배경 레이어 : BLUE만 그라데이션(좌 → 우), 나머지는 단색
+  gradLayer = createGraphics(width, height);
+  gradLayer.pixelDensity(1);
+  gradLayer.noStroke();
+
+  if (P.gradient) {
+    let steps = 400;
+    for (let i = 0; i < steps; i++) {
+      let t = i / (steps - 1);
+      gradLayer.fill(
+        lerp(P.gradA[0], P.gradB[0], t),
+        lerp(P.gradA[1], P.gradB[1], t),
+        lerp(P.gradA[2], P.gradB[2], t)
+      );
+      gradLayer.rect(t * width - 1, 0, width / steps + 2, height);
+    }
+  } else {
+    gradLayer.background(P.bg[0], P.bg[1], P.bg[2]);
+  }
+
+  baseLayer = createGraphics(width, height);
+  baseLayer.pixelDensity(1);
+  baseLayer.clear();
+}
+
+function draw() {
+  // 매 프레임 전체를 다시 합성한다 (그래서 과거 것의 밝기를 계속 바꿀 수 있다)
+  blendMode(BLEND);
+  image(gradLayer, 0, 0, width, height);
+
+  blendMode(P.blend === 'SCREEN' ? SCREEN : BLEND);
+  image(baseLayer, 0, 0, width, height);
+
+  // 살아있는 Burst들을 순서대로 합성
+  for (let i = 0; i < bursts.length; i++) {
+    bursts[i].update();
+
+    // 최신이 rank 0, 과거로 갈수록 rank 증가
+    let rank = bursts.length - 1 - i;
+    let a = max(MIN_ALPHA, 255 * pow(decay, rank));
+
+    tint(255, a);
+    image(bursts[i].layer, 0, 0, width, height);
+    noTint();
+  }
+
+  zOff += 0.0012;
+  listen();
+}
+
+// ================= Burst : 터치 한 번 =================
+class Burst {
+  // str : 소리의 세기 0~1. 파티클 수·파동 속도·궤적 길이를 함께 끌어올린다
+  constructor(x, y, str) {
+    this.str = constrain(str === undefined ? 1 : str, 0.05, 1);
+    this.layer = createGraphics(width, height);
+    this.layer.pixelDensity(1);
+    this.layer.clear();
+    this.layer.strokeCap(ROUND);
+
+    this.particles = [];
+    this.baseColor = random(P.colors);
+
+    // 파동 링 — 세게 낼수록 빠르고 멀리 번진다
+    this.ring = {
+      x: x, y: y, radius: 2,
+      speed: random(1.4, 2.4) * (0.55 + 1.15 * this.str),
+      life: 150 + 150 * this.str, maxLife: 150 + 150 * this.str,
+      seed: random(1000), c: this.baseColor
+    };
+    this.frame = 0;
+
+    this.addAt(x, y);
+  }
+
+  // 같은 제스처 안에서 파티클을 계속 추가 (드래그)
+  addAt(x, y) {
+    let n = max(40, round(burstSize * (0.18 + 1.05 * this.str)));
+    for (let i = 0; i < n; i++) {
+      this.particles.push(new Particle(x, y, this.baseColor, this.str));
+    }
+    // 발생 지점 점묘 텍스처는 한 번만 찍고 영구히 남긴다
+    this.layer.noStroke();
+    for (let i = 0; i < 900; i++) {
+      let c = random(P.colors);
+      let spread = random(30, 280);
+      this.layer.fill(c[0], c[1], c[2], P.seedAlpha);
+      this.layer.circle(x + randomGaussian(0, spread),
+                        y + randomGaussian(0, spread), random(0.5, 1.5));
+    }
+  }
+
+  update() {
+    let L = this.layer;
+    this.frame++;
+
+    // 1) 파동 링 — 일정 간격마다 하나씩 남겨서 동심원 파장이 보이게
+    let r = this.ring;
+    if (r.life > 0) {
+      r.radius += r.speed;
+      r.life--;
+      if (this.frame % ringGap === 0) {
+        L.noFill();
+        L.stroke(r.c[0], r.c[1], r.c[2],
+                 map(r.life, 0, r.maxLife, 0, P.ringAlpha) * 1.35);
+        L.strokeWeight(0.75 * weightMul);
+        L.beginShape();
+        for (let a = 0; a < TWO_PI; a += 0.06) {
+          let wob = noise(cos(a) * 1.5 + r.seed, sin(a) * 1.5 + r.seed, r.radius * 0.004) * 14;
+          let squash = 1 - 0.3 * depthAmt;   // 세로로 눌러 바닥에 퍼지는 느낌
+          L.vertex(r.x + cos(a) * (r.radius + wob),
+                   r.y + sin(a) * (r.radius + wob) * squash);
+        }
+        L.endShape(CLOSE);
+      }
+    }
+
+    // 2) 파티클 궤적 — 레이어에 영구히 쌓인다
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      let p = this.particles[i];
+      p.update();
+      p.drawTo(L);
+      if (p.dead) this.particles.splice(i, 1);
+    }
+  }
+}
+
+// ================= 파티클 =================
+class Particle {
+  constructor(x, y, c, str) {
+    str = (str === undefined) ? 1 : str;
+    let a = random(TWO_PI);
+    let r = randomGaussian(0, 18 * (0.6 + 0.8 * str));
+    this.x = x + cos(a) * r;
+    this.spawnAngle = a;
+    this.y = y + sin(a) * r;
+    this.prevX = this.x;
+    this.prevY = this.y;
+
+    // 깊이값 : 0 = 멀리, 1 = 가까이
+    this.z = pow(random(), 0.7);
+    let near = lerp(1, 0.35 + 0.9 * this.z, depthAmt);   // 원근 배율
+
+    this.speed  = random(1.2, 3.4) * lerp(1, 0.5 + 0.8 * this.z, depthAmt)
+                * (0.6 + 0.7 * str);
+    this.life   = random(500, 1800) * (0.5 + 0.7 * str);
+    this.dead   = false;
+    this.weight = random(0.18, 0.62) * weightMul * near;
+
+    this.c = (random() < 0.75) ? c : random(P.colors);
+    this.alpha = random(P.trailAlpha[0], P.trailAlpha[1])
+               * lerp(1, 0.3 + 0.85 * this.z, depthAmt);
+
+    // 발생 지점에서의 흩어짐도 깊이에 따라 다르게 (멀수록 좁게 뭉침)
+    this.vx = cos(a) * random(0.5, 2.5) * near;
+    this.vy = sin(a) * random(0.5, 2.5) * near;
+  }
+
+  update() {
+    this.prevX = this.x;
+    this.prevY = this.y;
+
+    // 깊이별로 흐름장을 살짝 다르게 → 레이어가 분리되어 보이는 시차(parallax)
+    let ns = noiseScale * lerp(1, 0.55 + 0.9 * this.z, depthAmt);
+    let angle = noise(this.x * ns, this.y * ns, zOff + this.z * 0.8) * TWO_PI * 3;
+    this.vx = lerp(this.vx, cos(angle) * this.speed, 0.06);
+    this.vy = lerp(this.vy, sin(angle) * this.speed, 0.06);
+    this.x += this.vx;
+    this.y += this.vy;
+
+    this.life--;
+    if (this.life <= 0) this.dead = true;
+    if (this.x < -50 || this.x > width + 50 ||
+        this.y < -50 || this.y > height + 50) this.dead = true;
+  }
+
+  drawTo(L) {
+    L.stroke(this.c[0], this.c[1], this.c[2], this.alpha);
+    L.strokeWeight(this.weight);
+    L.line(this.prevX, this.prevY, this.x, this.y);
+  }
+}
+
+// ================= 인터랙션 =================
+function inUI() {                       // 하단 컬러 스위치 영역은 제외
+  return mouseY > height - 110 && abs(mouseX - width / 2) < 150;
+}
+
+function fire(x, y, str) {
+  bursts.push(new Burst(x, y, str));
+  flattenOld();
+  started = true;
+}
+
+function mousePressed() {
+  if (inUI() || !micReady) return;
+  fire(mouseX, mouseY, 0.85);
+}
+
+function mouseDragged() {
+  if (inUI() || bursts.length === 0) return;
+  if (frameCount % 3 === 0) bursts[bursts.length - 1].addAt(mouseX, mouseY);
+}
+
+function touchStarted() { mousePressed(); return false; }
+
+// 단축키 : S 일반 저장, A 배경 없이 저장, C 지우기
+function keyPressed() {
+  if (key === 's' || key === 'S') savePanel();
+  if (key === 'a' || key === 'A') saveAlpha();
+  if (key === 'c' || key === 'C') clearAll();
+}
+
+/* ================================================================
+   마이크 입력 — 소리의 세기가 파장의 세기가 된다
+   ================================================================ */
+let micReady = false;
+let analyser = null, buf = null;
+let lvl = 0, quiet = 0.012, lastFire = -999, holdBurst = null;
+
+async function startExperience() {
+  let go = document.getElementById('go');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    await ac.resume();
+    const src = ac.createMediaStreamSource(stream);
+    analyser = ac.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.55;
+    src.connect(analyser);
+    buf = new Uint8Array(analyser.fftSize);
+    document.getElementById('lv').style.opacity = 1;
+  } catch (e) {
+    // 마이크를 못 쓰면 화면을 눌러서 쓰는 방식으로 넘어간다
+    document.getElementById('lv').style.display = 'none';
+  }
+  micReady = true;
+  go.style.display = 'none';
+}
+
+function micLevel() {                   // 0~1 로 정규화한 음량(RMS)
+  if (!analyser) return 0;
+  analyser.getByteTimeDomainData(buf);
+  let s = 0;
+  for (let i = 0; i < buf.length; i++) {
+    let v = (buf[i] - 128) / 128;
+    s += v * v;
+  }
+  return Math.sqrt(s / buf.length);
+}
+
+function listen() {
+  if (!analyser) return;
+  let raw = micLevel();
+  lvl = lvl * 0.72 + raw * 0.28;        // 떨림을 눌러 안정시킨다
+
+  let bar = document.getElementById('lvb');
+  if (bar) bar.style.width = min(100, lvl * 420) + '%';
+
+  if (lvl < quiet) { holdBurst = null; return; }
+
+  // 소리 세기를 0~1 로 환산. 작은 소리도 반응하되 큰 소리에서 확실히 벌어진다
+  let str = constrain(pow((lvl - quiet) / 0.16, 0.75), 0.06, 1);
+
+  if (frameCount - lastFire > 26) {     // 새 소리 = 새 파장
+    let m = 0.30 + 0.40 * str;          // 클수록 화면 가운데에서 터진다
+    holdBurst = new Burst(random(width * (0.5 - m), width * (0.5 + m)),
+                          random(height * 0.18, height * 0.82), str);
+    bursts.push(holdBurst);
+    flattenOld();
+    started = true;
+    lastFire = frameCount;
+  } else if (holdBurst && frameCount % 4 === 0 && str > 0.35) {
+    // 소리를 끌면 같은 파장이 계속 자란다
+    holdBurst.str = str;
+    holdBurst.addAt(holdBurst.ring.x + randomGaussian(0, 26),
+                    holdBurst.ring.y + randomGaussian(0, 26));
+  }
+}
+
+// 오래된 Burst는 최소 밝기로 baseLayer에 눌러 담고 메모리에서 해제
+function flattenOld() {
+  while (bursts.length > MAX_LIVE) {
+    let old = bursts.shift();
+    let a = max(MIN_ALPHA, 255 * pow(decay, MAX_LIVE));
+    baseLayer.tint(255, a);
+    baseLayer.image(old.layer, 0, 0, width, height);
+    baseLayer.noTint();
+    old.layer.remove();
+  }
+}
+
+// ================= 유틸 =================
+function setPalette(m) {
+  mode = m; P = PALETTES[m];
+  ['bBlue','bOrange','bGreen','bMulti'].forEach(id => document.getElementById(id).className = '');
+  document.getElementById({blue:'bBlue', orange:'bOrange', green:'bGreen', multi:'bMulti'}[m]).className = 'on';
+  clearAll();
+  buildLayers();
+}
+
+function clearAll() {
+  for (let b of bursts) b.layer.remove();
+  bursts = [];
+  if (baseLayer) baseLayer.clear();
+  started = false;
+  holdBurst = null;
+}
+
+function savePanel() { saveCanvas('soso_panel_' + Date.now(), 'png'); }
+
+// 배경을 뺀 파장만 투명 PNG로 저장
+function saveAlpha() {
+  let g = createGraphics(width, height);
+  g.pixelDensity(2);
+  g.clear();
+  g.blendMode(BLEND);            // 투명 위에서는 SCREEN이 먹지 않으므로 항상 BLEND
+  g.image(baseLayer, 0, 0, width, height);
+  for (let i = 0; i < bursts.length; i++) {
+    let a = max(MIN_ALPHA, 255 * pow(decay, bursts.length - 1 - i));
+    g.tint(255, a);
+    g.image(bursts[i].layer, 0, 0, width, height);
+    g.noTint();
+  }
+  save(g, 'soso_waves_alpha_' + Date.now() + '.png');
+  g.remove();
+}
+
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+  clearAll();
+  buildLayers();
+}
+</script>
+</body>
+</html>
