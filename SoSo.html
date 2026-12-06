@@ -57,9 +57,9 @@
 
 <div id="go">
   <h1>소소 &nbsp;:&nbsp; 소리의 장소</h1>
-  <p>소리를 내면 그 자리에 파장이 번집니다.<br>크게 낼수록 더 크게 퍼집니다.</p>
-  <button onclick="startExperience()">소리로 시작하기</button>
-  <small>마이크 권한을 허용해 주세요</small>
+  <p id="goMsg">소리를 내면 그 자리에 파장이 번집니다.<br>크게 낼수록 더 크게 퍼집니다.</p>
+  <button id="goBtn" onclick="startExperience()">소리로 시작하기</button>
+  <small id="goSub">마이크 권한을 허용해 주세요</small>
 </div>
 
 <div style="display:none">
@@ -396,8 +396,29 @@ let micReady = false;
 let analyser = null, buf = null;
 let lvl = 0, quiet = 0.012, lastFire = -999, holdBurst = null;
 
+function enterTouchMode(reason, hint) {
+  document.getElementById('goMsg').innerHTML = reason;
+  document.getElementById('goSub').textContent = hint;
+  let btn = document.getElementById('goBtn');
+  btn.textContent = '화면을 눌러 체험하기';
+  btn.onclick = function () {
+    micReady = true;
+    document.getElementById('go').style.display = 'none';
+  };
+  document.getElementById('lv').style.display = 'none';
+}
+
 async function startExperience() {
-  let go = document.getElementById('go');
+  // 마이크가 막히는 이유를 화면에 그대로 보여준다
+  if (!window.isSecureContext) {
+    return enterTouchMode(
+      '이 주소에서는 마이크를 열 수 없습니다.<br>' +
+      '브라우저는 <b>https 주소</b>에서만 마이크를 허용합니다.',
+      '현재 주소 : ' + location.protocol + '//' + (location.host || '로컬 파일'));
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return enterTouchMode('이 브라우저에서는 마이크를 쓸 수 없습니다.', '터치로 체험해 주세요');
+  }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
@@ -412,11 +433,17 @@ async function startExperience() {
     buf = new Uint8Array(analyser.fftSize);
     document.getElementById('lv').style.opacity = 1;
   } catch (e) {
-    // 마이크를 못 쓰면 화면을 눌러서 쓰는 방식으로 넘어간다
-    document.getElementById('lv').style.display = 'none';
+    let n = (e && e.name) ? e.name : 'Error';
+    if (n === 'NotAllowedError') {
+      return enterTouchMode(
+        '마이크 권한이 거부되어 있습니다.<br>' +
+        '주소창의 <b>ⓘ / 자물쇠</b> → 마이크 → 허용으로 바꾼 뒤<br>새로고침해 주세요.',
+        '아이폰 : 설정 → Safari → 마이크 → 확인');
+    }
+    return enterTouchMode('마이크를 열지 못했습니다. (' + n + ')', '터치로 체험해 주세요');
   }
   micReady = true;
-  go.style.display = 'none';
+  document.getElementById('go').style.display = 'none';
 }
 
 function micLevel() {                   // 0~1 로 정규화한 음량(RMS)
