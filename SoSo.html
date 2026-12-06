@@ -43,9 +43,18 @@
         letter-spacing:.08em; color:#0A0E2E; background:#fff;
         border:none; border-radius:999px; cursor:pointer; }
   #go small { font-size:11px; opacity:.38; letter-spacing:.03em; }
+
+  /* 연결 상태 — 몇 초 띄웠다 사라진다 */
+  #st { position:fixed; left:50%; transform:translateX(-50%);
+        top:calc(16px + env(safe-area-inset-top)); z-index:30;
+        padding:7px 15px; border-radius:999px; font-size:12px;
+        letter-spacing:.04em; color:#fff; background:rgba(0,0,0,0.42);
+        font-family:-apple-system,'Helvetica Neue','Apple SD Gothic Neo',sans-serif;
+        opacity:0; transition:opacity .5s; pointer-events:none; }
 </style>
 </head>
 <body>
+<div id="st"></div>
 <div id="lv"><b id="lvb"></b></div>
 
 <div id="sw">
@@ -396,6 +405,14 @@ let micReady = false;
 let analyser = null, buf = null;
 let lvl = 0, quiet = 0.012, lastFire = -999, holdBurst = null;
 
+function status(text, ms) {
+  let s = document.getElementById('st');
+  s.textContent = text;
+  s.style.opacity = 1;
+  clearTimeout(window.__stT);
+  window.__stT = setTimeout(function () { s.style.opacity = 0; }, ms || 2600);
+}
+
 function enterTouchMode(reason, hint) {
   document.getElementById('goMsg').innerHTML = reason;
   document.getElementById('goSub').textContent = hint;
@@ -432,6 +449,8 @@ async function startExperience() {
     src.connect(analyser);
     buf = new Uint8Array(analyser.fftSize);
     document.getElementById('lv').style.opacity = 1;
+    let tr = stream.getAudioTracks()[0];
+    status('마이크 연결됨 · ' + (tr ? tr.label || '기본 입력' : '입력'), 3200);
   } catch (e) {
     let n = (e && e.name) ? e.name : 'Error';
     if (n === 'NotAllowedError') {
