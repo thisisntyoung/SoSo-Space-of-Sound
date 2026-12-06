@@ -390,7 +390,15 @@ function mouseDragged() {
   if (frameCount % 3 === 0) bursts[bursts.length - 1].addAt(mouseX, mouseY);
 }
 
-function touchStarted() { mousePressed(); return false; }
+// UI(시작 화면·컬러 스위치) 위의 터치는 기본동작을 막지 않는다.
+// 막으면 iOS가 click 이벤트를 합성하지 않아 버튼이 눌리지 않는다.
+function touchStarted(ev) {
+  let t = ev && ev.target;
+  if (t && t.closest && t.closest('#go, #sw')) return true;
+  if (!micReady) return true;
+  mousePressed();
+  return false;
+}
 
 // 단축키 : S 일반 저장, A 배경 없이 저장, C 지우기
 function keyPressed() {
@@ -410,6 +418,39 @@ let lvl = 0, quiet = 0.012, lastFire = -999, holdBurst = null;
 (function () {
   var e = document.getElementById('goUrl');
   if (e) e.textContent = location.host || location.protocol;
+
+  // iOS에서 click 합성이 막히는 경우에 대비해 터치로도 직접 받는다
+  var fired = false;
+  function once(fn) {
+    return function (ev) {
+      if (fired) return;
+      fired = true;
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      fn();
+    };
+  }
+  var b = document.getElementById('goBtn');
+  var go = once(function () { startExperience(); });
+  b.addEventListener('touchend', go, { passive: false });
+  b.addEventListener('click', go);
+  b.removeAttribute('onclick');
+
+  // 컬러 스위치도 같은 이유로 터치를 직접 받는다
+  var map = { bBlue: 'blue', bOrange: 'orange', bGreen: 'green', bMulti: 'multi' };
+  Object.keys(map).forEach(function (id) {
+    var el = document.getElementById(id);
+    var busy = false;
+    function pick(ev) {
+      if (busy) return;
+      busy = true;
+      setTimeout(function () { busy = false; }, 350);
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      setPalette(map[id]);
+    }
+    el.addEventListener('touchend', pick, { passive: false });
+    el.addEventListener('click', pick);
+    el.removeAttribute('onclick');
+  });
 })();
 
 function status(text, ms) {
