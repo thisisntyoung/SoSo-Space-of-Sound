@@ -69,6 +69,7 @@
   <p id="goMsg">소리를 내면 그 자리에 파장이 번집니다.<br>크게 낼수록 더 크게 퍼집니다.</p>
   <button id="goBtn" onclick="startExperience()">소리로 시작하기</button>
   <small id="goSub">마이크 권한을 허용해 주세요</small>
+  <code id="goUrl" style="font-size:10px;opacity:.3;margin-top:4px"></code>
 </div>
 
 <div style="display:none">
@@ -404,6 +405,12 @@ function keyPressed() {
 let micReady = false;
 let analyser = null, buf = null;
 let lvl = 0, quiet = 0.012, lastFire = -999, holdBurst = null;
+
+// 어느 주소에서 열렸는지 시작 화면에 적어둔다 (문제 추적용)
+(function () {
+  var e = document.getElementById('goUrl');
+  if (e) e.textContent = location.host || location.protocol;
+})();
 
 function status(text, ms) {
   let s = document.getElementById('st');
